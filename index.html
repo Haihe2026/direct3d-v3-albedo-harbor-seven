@@ -1,0 +1,384 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Harbor Seven · Teruns</title>
+<style>
+*{box-sizing:border-box}body{font:15px/1.5 system-ui,sans-serif;color:#fff4da;background:#0c2028;margin:0;display:grid;justify-items:center}main{width:min(96vw,910px,104svh);padding:12px 4px}header,section,footer{display:flex;gap:8px;align-items:center;flex-wrap:wrap}header,footer{justify-content:space-between}h1{font:normal clamp(24px,4vw,36px) Georgia;margin:0 0 7px}small{letter-spacing:2px;font:bold 10px monospace;color:#f5bc76}canvas{width:100%;display:block;border-radius:9px;cursor:grab;touch-action:pan-y}button{font:600 14px system-ui;background:#25404a;color:#fff8ec;border:0;padding:0 13px;min-height:44px;border-radius:8px;cursor:pointer}button:hover,button[aria-pressed=true],#play{background:#ffbd67;color:#15292b}input{accent-color:#ffbd67;min-width:50px;flex:1;height:40px}section{margin:7px 0}a{color:#ffd394}p,footer{font-size:13px;color:#c6d2d0;margin:10px 0}footer{border-top:1px solid #35545a;padding:10px 0}@media(max-width:500px){button{padding:0 10px;font-size:13px}section{gap:6px}}
+</style>
+<main><header><h1>Harbor Seven</h1><small>TERUNS / 07</small></header>
+<canvas id="view" width="800" height="600" aria-label="A tugboat at sundown. Drag to turn the boat."></canvas>
+<section><button id="play">Pause</button><input type="range" id="time" min="0" max="8" step=".01" value="0" aria-label="Film position"><button id="plain">Clay</button><button id="paint">Paint</button></section>
+<section><button id="flat" aria-pressed="false">Albedo</button><button id="still">Frame PNG</button><button id="cut">Cutout</button><button id="mesh">Boat GLB</button></section>
+<p>Drag the boat to turn it. Clay and Paint lock the same view. Albedo isolates the unlit colors. Boat GLB saves the full paint scheme without lighting.</p>
+<footer><a href="https://teruns.com/before-after-studio?utm_source=github&utm_medium=harbor_seven&utm_campaign=before-after-studio&utm_content=before-after-studio">Try the two frames in Teruns ↗</a><a href="https://github.com/Haihe2026/awesome-ai-motion-examples">More motion studies ↗</a></footer>
+</main>
+<script>
+'use strict'
+// Harbor Seven. Geometry and colors are generated here, including the distant docks.
+const $=s=>document.getElementById(s),cv=$('view'),ctx=cv.getContext('2d'),{sin,cos,PI,sqrt,abs,min,max,floor,atan2,pow,exp}=Math,TAU=2*PI
+function sat(x){return min(1,max(0,x))}
+function smooth(x){x=sat(x);return x*x*(3-2*x)}
+function mix(a,b,f){return a+(b-a)*f}
+let seed=38119
+function rand(){seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296}
+const norm=v=>{let d=Math.hypot(...v)||1;return v.map(x=>x/d)},sub=(a,b)=>a.map((x,i)=>x-b[i]),cross=([a,b,c],[d,e,f])=>[b*f-c*e,c*d-a*f,a*e-b*d]
+const P=[],N=[],C=[],I=[]
+const red=0xd63822,orange=0xff6a22,navy=0x102f43,teal=0x136269,brass=0xf8a737,ivory=0xffe9ba,rubber=0x202330,black=0x101b26,glass=0x164059,oak=0x994628,line=0xeabd80
+function vertex(p,n,c){P.push(...p);N.push(...n);C.push(c);return C.length-1}
+function grid(n,m,f,c,flip=1){
+ let pts=[],start=C.length
+ for(let j=0;j<=m;j++)for(let i=0;i<=n;i++){
+  let u=i/n,v=j/m,pos=f(u,v),a=sub(f(u+.0001,v),f(u-.0001,v)),b=sub(f(u,v+.0001),f(u,v-.0001))
+  let k=vertex(pos,norm(cross(a,b)).map(x=>x*flip),typeof c==='function'?c(u,v,pos):c)
+  if(i&&j){let a=k-2-n,b=a+1,d=k-1;flip>0?I.push(a,b,k,a,k,d):I.push(a,k,b,a,d,k)}
+ }
+}
+function rod(a,b,r,c,r2=r,n=12){
+ let ax=norm(sub(b,a)),u=norm(cross(ax,abs(ax[1])<.92?[0,1,0]:[1,0,0])),v=cross(ax,u)
+ function rim(t,j,s){return a.map((x,i)=>mix(x,b[i],j)+s*(cos(t*TAU)*u[i]+sin(t*TAU)*v[i]))}
+ grid(n,1,(t,j)=>rim(t,j,mix(r,r2,j)),c)
+ for(let j of [0,1])grid(n,1,(t,s)=>rim(t,j,(j?r2:r)*(.001+.999*s)),c,j?-1:1)
+}
+function pole(x,y,z,r,h,c,r2=r,n=24){rod([x,y,z],[x,y+h,z],r,c,r2,n)}
+function ring(x,y,z,r,w,c,side=0,n=36,parts=9,from=0,to=TAU){
+ grid(n,parts,(t,u)=>{let a=mix(from,to,t),b=u*TAU,R=r+w*cos(b),A=R*cos(a),B=R*sin(a),D=w*sin(b);return side===0?[x+A,y+D,z+B]:side===1?[x+A,y+B,z+D]:[x+D,y+A,z+B]},c,side?1:-1)
+}
+function ball(x,y,z,r,h,d,c,n=16){
+ grid(n,10,(t,j)=>{let a=t*TAU,b=(j-.5)*3.14;return[x+r*cos(a)*cos(b),y+h*sin(b),z+d*sin(a)*cos(b)]},c,-1)
+}
+// Boxes with radiused corners. Separate top and bottom keep crisp edges.
+function deck(x,y,z,l,h,d,c,b=.035){
+ let L=l/2,D=d/2;b=min(b,L*.98,D*.98)
+ for(let j=0;j<4;j++){
+  let a=j*PI/2,dx=Math.sign(cos(a+.4))*(L-b),dz=Math.sign(sin(a+.4))*(D-b)
+  let edge=t=>[x+dx+b*cos(a+t*PI/2),z+dz+b*sin(a+t*PI/2)]
+  let next=edge(1),end=[next[0]-2*dx*abs(j%2-1),next[1]-2*dz*(j%2)]
+  for(let e of [0,1]){
+   const f=t=>e?next.map((w,i)=>mix(w,end[i],t)):edge(t)
+   grid(e?1:6,1,(t,v)=>[f(t)[0],y+h*(v-.5),f(t)[1]],c,-1)
+   for(let sign of [-1,1])grid(e?1:6,1,(t,v)=>[mix(x,f(t)[0],.0001+.9999*v),y+sign*h*.5,mix(z,f(t)[1],.0001+.9999*v)],c,sign)
+  }
+ }
+}
+function cable(a,b,r,c,sag=.04,steps=6){let p=a;for(let i=1;i<=steps;i++){let t=i/steps,q=a.map((x,j)=>mix(x,b[j],t)-(j===1?sag*4*t*(1-t):0));rod(p,q,r,c,r,6);p=q}}
+function hull(a,y,s=1){let X=cos(a),Z=sin(a);return[-.05+s*2.29*X,y+.19*pow(max(0,-X),3)+.025*X,s*.83*Z*(1+.03*X+.29*X*X)]}
+for(let [b,t,r,R,c] of [[-.51,-.32,.54,.78,navy],[-.32,.08,.78,.953,red],[.08,.15,.953,.973,ivory],[.15,.54,.973,1,red],[.54,.58,1,1.003,brass],[.58,.72,1.003,1,navy],[.72,.77,1,1.01,rubber],[.77,.8,1.01,1,oak],[.8,.8,1,.001,0xb56c3b],[-.51,-.51,.001,.54,navy]])grid(88,3,(u,v)=>hull(TAU*u,mix(b,t,v),mix(r,R,v)),c,-1)
+for(let i=0;i<76;i++){let a=TAU*i/76,b=TAU*(i+1)/76;rod(hull(a,.715,1.01),hull(b,.715,1.01),.048,rubber,.048,8)}
+for(let side of [-1,1]){
+ // Tyre fenders and lashing loops
+ for(let x of [-1.42,-.31,.92,1.52]){
+  let a=Math.acos((x+.05)/2.29),z=hull(a,.4)[2]*side
+  for(let dx of [-.11,.11])rod([x+dx,.64,z+.08*side],[x+dx*1.42,.83,z-.016*side],.022,line)
+  ring(x,.478,z+.078*side,.186,.072,rubber,1)
+  for(let r of [.158,.201,.222])ring(x,.478,z+.139*side,r,.008,0x373743,1,24,5)
+ }
+ for(let x of [-.91,.296,1.25]){
+  let z=hull(Math.acos((x+.05)/2.29),.5)[2]*side
+  ring(x,.444,z,.078,.018,brass,1);rod([x,.444,z-.05*side],[x,.444,z+.014*side],.068,black)
+ }
+ for(let i=0;i<16;i++){let a=.18+i*.178;let [x,y,z]=hull(a,.615,1.007);ball(x,y,z*side,.017,.017,.017,brass,7)}
+}
+// Planks, deck seams and inlaid pins
+for(let i=-7;i<=7;i++){
+ let z=.1*i,l=2.29*sqrt(1-(z/.846)**2)
+ for(let j of [-1,1]){
+  let e=j===1?1.03:1.1
+  for(let k=0;k<20;k++){
+   let xt=t=>j*mix(e,l,t/20)-.05
+   let pt=t=>[xt(t),.802+.19*pow(max(0,-(xt(t)+.05)/2.29),3)+.025*(xt(t)+.05)/2.29,z]
+   rod(pt(k),pt(k+1),.004,0x693622,.004,4)
+  }
+ }
+}
+// Fore bumpers
+for(let i=-8;i<=8;i++){let a=PI+i*.038;rod(hull(a,.35,1.024),hull(a,.756,1.034),.039,line,.04,8)}
+for(let s of [-1,1])for(let x of [-1.65,1.66]){pole(x,.788,s*.36,.069,.211,navy);pole(x,.985,s*.36,.096,.041,brass)}
+// Deckhouse
+deck(-.04,1.084,0,2.12,.61,1.26,ivory,.21)
+deck(-.04,.84,0,2.17,.102,1.32,teal,.24)
+deck(-.04,1.36,0,2.2,.09,1.35,teal,.22)
+for(let s of [-1,1]){
+ for(let x of [-.77,-.34,.69]){
+  let z=s*.64;ring(x,1.112,z,.115,.028,brass,1);rod([x,1.112,z],[x,1.112,z+s*.019],.105,glass,.105,28)
+  rod([x-.034,1.06,z+s*.022],[x+.023,1.19,z+s*.022],.01,0x568f97)
+ }
+ deck(.18,1.08,s*.642,.33,.526,.042,oak)
+ deck(.18,1.157,s*.668,.235,.221,.018,glass)
+ ball(.281,1.029,s*.692,.026,.026,.026,brass)
+ // Life ring, four painted straps
+ for(let j=0;j<8;j++)ring(.97,1.112,s*.688,.16,.046,j%2?ivory:orange,1,9,8,(j>>1)*PI/2+(j%2?1.16:0),(j>>1)*PI/2+(j%2?PI/2:1.16))
+ for(let x of [1.21,1.59,1.91]){let z=s*(.63-(x-1.21)*.39);pole(x,.8,z,.017,.25,ivory);if(x<1.9)rod([x,1.05,z],[x+(x<1.3?.38:.32),1.05,z-s*.39*(x<1.3?.38:.32)],.018,brass)}
+}
+for(let z of [-.29,.29]){ring(-1.11,1.12,z,.13,.023,brass,2);rod([-1.11,1.12,z],[-1.124,1.12,z],.116,glass)}
+// Bridge
+deck(-.5,1.47,0,1.31,.17,1.29,orange,.17)
+deck(-.5,1.766,0,1.31,.47,1.27,ivory,.15)
+for(let s of [-1,1]){
+ for(let x of [-.881,-.5,-.119]){
+  deck(x,1.77,s*.64,.35,.395,.03,oak);deck(x,1.77,s*.658,.312,.354,.02,glass)
+  rod([x-.124,1.615,s*.675],[x+.02,1.932,s*.675],.019,0x407383)
+ }
+ for(let z of [-.38,0,.38]){
+  deck(-.5+s*.66,1.77,z,.029,.396,.334,oak);deck(-.5+s*.677,1.77,z,.02,.348,.289,glass)
+ }
+}
+deck(-.5,2.008,0,1.56,.065,1.52,brass,.2)
+deck(-.5,2.061,0,1.61,.076,1.56,teal,.2)
+deck(-.5,2.111,0,1.46,.048,1.42,navy,.2)
+for(let s of [-1,1]){pole(-.51,2.123,.596*s,.083,.052,brass);ball(-.51,2.18,.596*s,.064,.075,.064,s>0?red:0x28d3a0)}
+// Stack and vents
+for(let [y,h,r,c] of [[1.39,.13,.34,navy],[1.51,.14,.29,teal],[1.645,.49,.275,red],[2.12,.106,.286,ivory],[2.22,.17,.302,navy],[2.38,.051,.33,black]])pole(.66,y,0,r,h,c,r,42)
+for(let y of [1.64,2.1,2.25,2.383])ring(.66,y,0,.29,.018,brass)
+for(let s of [-1,1]){
+ pole(.66,1.39,s*.425,.07,.37,brass)
+ ball(.66,1.76,s*.425,.087,.088,.086,brass)
+ rod([.66,1.76,s*.425],[.54,1.76,s*.425],.084,brass,.117)
+ rod([.54,1.76,s*.425],[.533,1.76,s*.425],.095,black)
+ // Raised ivory seven on the funnel
+ rod([.548,2.01,s*.276],[.765,2.01,s*.276],.025,ivory)
+ rod([.765,2.01,s*.276],[.64,1.773,s*.28],.026,ivory)
+}
+pole(-.407,2.11,0,.039,.87,brass,.016)
+rod([-.41,2.6,-.41],[-.41,2.6,.41],.018,oak)
+ball(-.407,2.985,0,.046,.046,.046,brass)
+for(let s of [-1,1]){
+ cable([-.41,2.88,0],[-.41,2.6,.41*s],.008,navy,.021)
+ cable([-.41,2.6,.41*s],[-1.18,2.1,.61*s],.009,navy)
+ cable([-.41,2.6,.41*s],[.228,2.1,.61*s],.009,navy)
+ cable([-1.2,2.057,.49*s],[-1.65,.965,s*.36],.009,navy,.016)
+}
+// Searchlight
+pole(-1,2.11,0,.053,.15,brass)
+rod([-.9,2.28,0],[-1.144,2.28,0],.104,navy,.129)
+ring(-1.146,2.28,0,.115,.022,brass,2)
+rod([-1.144,2.28,0],[-1.154,2.28,0],.105,0xffe695)
+const flag=C.length
+grid(24,5,(u,v)=>[-.387+u*.67,2.925-u*.067-v*(.25-.19*u),.069*sin(u*8)],(u,v)=>u<.26?ivory:red)
+
+// A small orthographic triangle rasterizer, also used for the isolated views.
+let W,H,base,frame,D,painted,sky,harbor,scale,X0,Y0,cx,sx,cy,sy
+let V=new Float32Array(C.length*7)
+function project(x,y,z){
+ let a=z*cx-x*sx;return [X0+scale*(x*cx+z*sx),Y0+scale*(sy*a-y*cy),cy*a+sy*y]
+}
+function drawBoat(t,coat,flat,cut){
+ const data=painted.data
+ data.fill(0);D.fill(-8)
+ for(let k=0;k<C.length;k++){
+  let i=k*3,j=k*7,x=P[i],y=P[i+1],z=P[i+2],u=z*cx-x*sx
+  if(k>=flag){z+=.04*(x+.387)*sin(14*x-t*7);u=z*cx-x*sx}
+  V[j]=X0+scale*(x*cx+z*sx);V[j+1]=Y0+scale*(sy*u-y*cy);V[j+2]=cy*u+sy*y
+  let a=N[i],b=N[i+1],d=N[i+2],nx=a*cx+d*sx,nz=(d*cx-a*sx)*cy+b*sy,ny=b*cy-(d*cx-a*sx)*sy
+  let c=C[k],f=smooth((coat*6.7-2.98-x-.28*y+.082*sin(y*24+z*7))/.47)
+  let light=max(0,-.68*nx+.61*ny-.405*nz),rim=pow(1-sat(abs(nz)),3),glow=pow(max(0,-.62*nx+.685*ny+.387*nz),18)
+  let dim=(.8+.2*sat((y-.1)*2))*(1-.26*sat((y-1.77)*4)*sat((2.05-y)*18))
+  let shine=(c===brass?200:c===glass?125:68)*glow+rim*(nx<0?76:25)
+  let ambient=.805+.178*ny+.26*light
+  if(flat){dim=1;ambient=1;shine=light=0}
+  for(let l=0;l<3;l++){
+   let raw=(c>>(16-8*l))&255,clay=[235,212,177][l]
+   let v=(mix(clay,raw,f)*ambient+shine*(1-.26*l)+light*(75-31*l)+(!flat?(1-light)*(l*7+ny*5):0))*dim
+   V[j+3+l]=v
+  }
+  V[j+6]=f
+ }
+ for(let i=0;i<I.length;i+=3){
+  let a=I[i]*7,b=I[i+1]*7,c=I[i+2]*7,x=V[a],y=V[a+1],x1=V[b],y1=V[b+1],x2=V[c],y2=V[c+1]
+  let dx=x1-x,dy=y1-y,ex=x2-x,ey=y2-y,det=dx*ey-ex*dy
+  if(abs(det)<.00001)continue
+  let L=max(0,Math.ceil(min(x,x1,x2))),R=min(W-1,floor(max(x,x1,x2))),T=max(0,Math.ceil(min(y,y1,y2))),B=min(H-1,floor(max(y,y1,y2)))
+  let du=ey/det,dv=-dy/det
+  for(let h=T;h<=B;h++){
+   let u=(L-x)*du-(h-y)*ex/det,v=(L-x)*dv+(h-y)*dx/det
+   for(let l=L;l<=R;l++,u+=du,v+=dv){
+    let w=1-u-v;if(u<-.00001||v<-.00001||w<-.00001)continue
+    let id=h*W+l,z=V[a+2]*w+V[b+2]*u+V[c+2]*v
+    if(z<=D[id]||(!cut&&((Y0-h)/scale+sy*z)<0))continue
+    D[id]=z
+    let q=id*4
+    for(let k=0;k<3;k++) data[q+k]=V[a+3+k]*w+V[b+3+k]*u+V[c+3+k]*v
+    data[q+3]=255
+   }
+  }
+ }
+ // Small contact shadows, independent of the pigment.
+ if(flat)return
+ let r=max(1,Math.round(H/165)), offsets=[r,-r,r*W,-r*W,r*W+r,-r*W-r,r*W-r,-r*W+r]
+ for(let i=0;i<D.length;i++)if(D[i]>-7){
+  let ao=0
+  for(let j of offsets){let delta=D[i+j]-D[i];if(delta>.026&&delta<1.2)ao+=min(1,delta*19)*(1-delta*.72)}
+  let h=1-.071*ao,grain=((i*325117%773)/773-.5)*3
+  for(let j=i*4;j<i*4+3;j++)data[j]=data[j]*h+grain
+ }
+}
+function init(w){
+ W=cv.width=w;H=cv.height=w*3/4
+ D=new Float32Array(W*H);painted=ctx.createImageData(W,H)
+ seed=39705
+ const g=ctx;g.save();g.scale(H,H)
+ function grad(y,v,stops){let a=g.createLinearGradient(0,y,0,v);for(let [i,c]of stops)a.addColorStop(i,c);return a}
+ function rect(x,y,w,h,c){g.fillStyle=c;g.fillRect(x,y,w,h)}
+ function circle(x,y,r,c){g.fillStyle=c;g.beginPath();g.arc(x,y,r,0,TAU);g.fill()}
+ function stroke(x,y,X,Y,w,c){g.strokeStyle=c;g.lineWidth=w;g.beginPath();g.moveTo(x,y);g.lineTo(X,Y);g.stroke()}
+ function halo(x,y,r,c){let b=g.createRadialGradient(x,y,0,x,y,r);b.addColorStop(0,c);b.addColorStop(1,'#ff922100');circle(x,y,r,b)}
+ rect(0,0,1.34,1,grad(0,.624,[[0,'#4878a0'],[.33,'#92adbe'],[.61,'#ffbc89'],[.87,'#ffd18f'],[1,'#ffe792']]))
+ for(let j=0;j<76;j++){
+  let x=rand()*1.71-.18,y=rand()*.48,r=.009+rand()*.058
+  for(let k=0;k<19;k++){
+   let f=k/19;g.beginPath();g.ellipse(x+k*r*.29,y-r*sin(f*PI)*rand()*.5,r*(.43+rand()),r*(.055+rand()*.19),-.035,0,TAU);g.fillStyle=j%4?'#ffe4c135':'#7a6c881c';g.fill()
+  }
+ }
+ halo(.349,.425,.42,'#fff8c4fe');halo(.349,.425,.19,'#ffef97');circle(.349,.425,.066,'#fff7d9')
+ for(let j=0;j<3;j++){
+  for(let i=0;i<1450;i++){
+   let x=i*.001,y=.491+.031*j+.035*sin(8*x+1.6*j)+.019*sin(23*x+j)+.005*sin(91*x)+rand()*.005
+   rect(x,y,.0016,.2,['#bc8683a0','#866c7faa','#535d7599'][j])
+  }
+ }
+ for(let side of [-1,1]){
+  let origin=side<0?-.18:1.01
+  for(let i=0;i<36;i++){
+   let x=origin+rand()*.45,y=.519+rand()*.09,w=.023+rand()*.055
+   rect(x,y,w,.125,'#43546a')
+   for(let j=0;j<9;j++)rect(x+rand()*w,y+rand()*.062,.005,.006,rand()<.43?'#ffbd6b':'#697184')
+   if(i%3===1)rect(x,y-.05,.006,.061,'#535468')
+  }
+  for(let i=0;i<3;i++){
+   let x=origin+.07+i*.161,y=.5-rand()*.185,c='#394862'
+   stroke(x,.601,x,y-.064,.012,c);stroke(x-.045,.599,x,y,.008,c)
+   stroke(x-.091*side,y-.082,x+.08*side,y+.01,.011,c)
+   stroke(x-.091*side,y-.082,x,y-.064,.003,c);stroke(x,y-.068,x+.08*side,y+.01,.003,c)
+   stroke(x-.085*side,y-.076,x-.085*side,y+.032,.002,c)
+   rect(x-.029,y-.014,.049,.03,c);circle(x,y-.069,.004,'#ff8850')
+  }
+ }
+ rect(0,.595,1.34,.028,'#243d52')
+ for(let i=0;i<77;i++){let x=rand()*1.34,y=.586-rand()*.016;halo(x,y,.017,'#ffa43d');circle(x,y,.002+rand()*.002,'#fff4af')}
+ g.restore()
+ let temp=document.createElement('canvas');temp.width=W;temp.height=H;temp.getContext('2d').drawImage(cv,0,0)
+ g.filter='blur('+H*.0026+'px)';g.drawImage(temp,0,0);g.filter='none'
+ sky=g.getImageData(0,0,W,H);frame=g.createImageData(W,H)
+}
+function scene(t,coat=null,angle=0,flat=false,cut=false){
+ cut=cut||flat
+ let f=t/8,swell=sin(f*TAU),turn=sin(f*PI)**2
+ cx=cos(.56-.69*turn+angle);sx=sin(.56-.69*turn+angle)
+ sy=.186+.058*turn;cy=sqrt(1-sy*sy)
+ scale=H*(.212+.009*turn);X0=W*.515+scale*(.026*swell);Y0=H*(.767+.007*sin(f*TAU*3))
+ if(cut){Y0=.736*H;scale=.203*H}
+ drawBoat(t,coat??smooth((t-1)/4.9),flat,cut)
+ if(cut||flat){ctx.putImageData(painted,0,0);return}
+ frame.data.set(sky.data)
+ let target=frame.data,src=painted.data
+ // Ripples reflect the painted hull, sunset and harbor lights.
+ for(let y=floor(.609*H);y<H;y++){
+  let v=y/H-.609,wave=sin(312*v-1.9*t+sin(61*v+2*t))*3+1.3*sin(955*v+t),skyRow=max(0,floor((.595-v*1.44)*H+wave*H*.003))
+  for(let x=0;x<W;x++){
+   let k=y*W+x,q=k*4,h=x/H;if(src[q+3]===255)continue
+   let r=sin(45*h+2*t+21*v+wave)+sin(23*h-wave+t)+.62*sin(118*h+v*71-3*t+wave)
+   let gl=sat(1-abs(h-.349+.029*r+.011*wave)/(.085+v*.43)),sun=gl*(.22+sat((r+wave*.3-.34)*.85))
+   let light=max(0,r+wave*.36-1.4)*(.62+gl)*28
+   let rr=max(0,min(W-1,floor(x+(r+wave)*H*(.003+v*.008)))),bg=(skyRow*W+rr)*4
+   let under=sat(1.25-abs(h-.666)*1.88)*sat(1.38-abs(v-.176)*9)
+   let ry=floor(2*(Y0+.032*H)-y+(wave*.006+r*.01)*H),j=(ry*W+rr)*4
+   let reflected=ry>0&&ry<y&&src[j+3]===255
+   for(let m=0;m<3;m++){
+    let a=[20,69,88][m]+(1-v*2)*[25,34,37][m]+(r+wave*.37)*9+light
+    let color=mix(a,target[bg+m],.44-v*.61)*(1-under*.48)+sun*[213,136,46][m]
+    target[q+m]=reflected?mix(color,src[j+m]*.77,.73):color
+   }
+  }
+ }
+ ctx.putImageData(frame,0,0)
+ ctx.save();ctx.scale(H,H)
+ for(let i=0;i<7;i++){
+  let x=.071+.035*i+.024*sin(i*9)+.021*t,y=.239+sin(i*3.81)*.042-.008*t,w=.009+sin(i)*.004,d=.004+.006*sin(t*5+i*4)
+  ctx.lineWidth=.0023;ctx.strokeStyle='#463949bb';ctx.beginPath();ctx.moveTo(x-w,y-d);ctx.quadraticCurveTo(x-.002,y-d,x,y);ctx.quadraticCurveTo(x+.003,y-d,x+w,y-d);ctx.stroke()
+ }
+ let stack=project(.66,2.4,0)
+ for(let i=0;i<24;i++){
+  let j=(i/24+t*.32)%1,x=stack[0]/H+j*.31+.019*sin(14*j+t),y=stack[1]/H-.27*j-.035*sin(j*3)
+  let R=.023+j*.072,g=ctx.createRadialGradient(x,y,0,x,y,R)
+  g.addColorStop(0,'rgba(255,240,216,'+(.23*(1-j))+')');g.addColorStop(1,'#ffd6b000')
+  ctx.fillStyle=g;ctx.fillRect(x-R,y-R,R*2,R*2)
+ }
+ ctx.restore()
+ if(!harbor||harbor.width!=W){harbor=document.createElement('canvas');harbor.width=W;harbor.height=H}
+ harbor.getContext('2d').putImageData(painted,0,0);ctx.drawImage(harbor,0,0)
+ ctx.save();seed=541
+ for(let i=0;i<600;i++){
+  let a=TAU*rand(),[x,y,z]=project(...hull(a,-.19*pow(max(0,-cos(a)),3)-.025*cos(a),.937+rand()*.081)),w=rand()*.017
+  if(z<.12)continue
+  ctx.fillStyle='rgba(255,237,190,'+(.35+.3*sin(8*t+19*a+i))+')';ctx.fillRect(x,y+sin(12*a+3*t)*.003*H,H*w,H*.0021)
+ }
+ let [lx,ly]=project(-1.18,2.28,0),lamp=smooth((t-5.53)*3)
+ if(lamp>0){
+  ctx.globalCompositeOperation='lighter';ctx.globalAlpha=lamp
+  let g=ctx.createRadialGradient(lx,ly,.008*H,lx,ly,.128*H)
+  g.addColorStop(0,'#fffbd8');g.addColorStop(.18,'#ffb63b9a');g.addColorStop(1,'#e8841800')
+  ctx.fillStyle=g;ctx.fillRect(lx-.15*H,ly-.15*H,H*.3,H*.3)
+ }
+ ctx.restore()
+ let vignette=ctx.createRadialGradient(W/2,H/2,H*.38,W/2,H/2,H*.88)
+ vignette.addColorStop(0,'#2e253500');vignette.addColorStop(1,'#1317297f')
+ ctx.fillStyle=vignette;ctx.fillRect(0,0,W,H)
+}
+
+// Export the original rest mesh as glTF 2.0 with linear vertex colors.
+// Each group has separate vertices, so a painted stripe stays crisp.
+function model(){
+ const low=[Infinity,Infinity,Infinity],high=low.map(x=>-x)
+ P.forEach((x,i)=>{let j=i%3;low[j]=min(low[j],x);high[j]=max(high[j],x)})
+ let colors=new Float32Array(P.length)
+ for(let i=0;i<colors.length;i++){
+  let a=((C[floor(i/3)]>>(16-(i%3)*8))&255)/255
+  colors[i]=a<.04045?a/12.92:pow((a+.055)/1.055,2.4)
+ }
+ const arrays=[new Float32Array(P),new Float32Array(N),colors,new Uint32Array(I)]
+ let length=0,views=arrays.map((a,i)=>{let offset=length;length+=a.byteLength;return {buffer:0,byteOffset:offset,byteLength:a.byteLength,target:i===3?34963:34962}})
+ let accessors=arrays.map((a,i)=>({bufferView:i,componentType:i===3?5125:5126,count:i===3?I.length:C.length,type:i===3?'SCALAR':'VEC3'}))
+ accessors[0].min=low;accessors[0].max=high
+ const doc={asset:{version:"2.0",generator:"Teruns Harbor Seven"},scene:0,scenes:[{nodes:[0]}],nodes:[{mesh:0,name:"Harbor Seven"}],
+ meshes:[{primitives:[{attributes:{POSITION:0,NORMAL:1,COLOR_0:2},material:0,indices:3}]}],
+ materials:[{doubleSided:true,pbrMetallicRoughness:{metallicFactor:0,roughnessFactor:.54}}],
+ buffers:[{byteLength:length}],bufferViews:views,accessors}
+ let json=JSON.stringify(doc);while(json.length%4)json+=' '
+ return new Blob([new Uint32Array([0x46546c67,2,28+length+json.length,json.length,0x4e4f534a]),json,new Uint32Array([length,0x004e4942]),...arrays],{type:"model/gltf-binary"})
+}
+function save(blob,name){
+ let a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='harbor-seven-'+name;document.body.append(a);a.click();a.remove()
+ setTimeout(()=>URL.revokeObjectURL(a.href),10000)
+}
+let animationId=0,time=0,coat=null,angle=0,flat=false,playing=false,drag=null,last=0
+const size=innerWidth<640?560:800,slider=$('time')
+function show(){
+ scene(time,coat,angle,flat);slider.value=time
+ for(let [id,on] of [['flat',flat],['plain',coat===0],['paint',coat===1]])$(id).setAttribute('aria-pressed',on)
+ $('play').textContent=playing?'Pause':time>=8?'Replay':'Play'
+}
+function tick(now){
+ if(!playing)return
+ if(last)time+=min(.22,(now-last)/1000);last=now
+ if(time>=8){time=8;playing=false}
+ show();if(playing)animationId=requestAnimationFrame(tick)
+}
+function pause(){cancelAnimationFrame(animationId);playing=false;last=0}
+function play(){if(time>=8)time=0;coat=null;angle=0;flat=false;playing=true;last=0;animationId=requestAnimationFrame(tick)}
+$('play').onclick=()=>{if(playing){pause();show()}else play()}
+slider.oninput=()=>{pause();time=+slider.value;coat=null;flat=false;show()}
+$('plain').onclick=()=>{pause();coat=0;flat=false;show()}
+$('paint').onclick=()=>{pause();coat=1;flat=false;show()}
+$('flat').onclick=()=>{pause();flat=!flat;if(flat)coat=1;show()}
+cv.onpointerdown=e=>{pause();drag=[e.clientX,angle];cv.setPointerCapture(e.pointerId);show()}
+cv.onpointermove=e=>{if(drag){angle=drag[1]+(e.clientX-drag[0])*5/cv.clientWidth;show()}}
+cv.onpointercancel=cv.onlostpointercapture=cv.onpointerup=()=>drag=null
+$('mesh').onclick=()=>save(model(),'paint.glb')
+function snap(cut){
+ pause();init(1280);scene(time,coat,angle,flat,cut)
+ cv.toBlob(b=>save(b,(cut?'cutout-':'frame-')+(flat?'albedo':coat===0?'clay':coat===1?'paint':time.toFixed(2))+'.png'))
+ init(size);show()
+}
+$('still').onclick=()=>snap(false)
+$('cut').onclick=()=>snap(true)
+init(size);show()
+if(!matchMedia('(prefers-reduced-motion: reduce)').matches)play()
+</script></html>
